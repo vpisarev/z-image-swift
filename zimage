@@ -1,53 +1,83 @@
 #!/usr/bin/env bash
-# zimage — convenience launcher for the Z-Image text-to-image CLI.
+# zimage — launcher for the Z-Image text-to-image CLI.
 #
-# Builds the `zimage-cli` executable (a no-op when already current) and forwards all
-# arguments to it. Also works around an MLX packaging gap: mlx-swift's Metal kernel
-# library (`mlx.metallib`) cannot be produced by `swift build` (only Xcode/xcodebuild
-# can), so we colocate a prebuilt one from a system MLX install (Homebrew / a Python
-# venv) next to the binary, where MLX looks for it first. `swift package clean` wipes
-# `.build`, so this check runs on every launch.
+# Building is opt-in: only `--build` compiles. With no arguments (or --help) this prints
+# help and does nothing else. Generation runs the already-built binary.
 #
-# Usage examples:
-#   ./zimage --prompt "a lighthouse at dusk, photorealistic" --size 1024 --steps 8 --random-seed
-#   ./zimage --prompt-file prompt.txt --size 1024 --seed 12345 --out out.png
-#   ./zimage --base --prompt "..." --guidance 4.0 --negative "blurry, lowres"
+#   ./zimage                         show this help (no build, no generation)
+#   ./zimage --build                 compile the CLI (build only)
+#   ./zimage --build [gen options]   compile, then generate
+#   ./zimage [gen options]           generate with the already-built CLI
 #
-# Key flags (see Sources/ZImageCLI/ZImageCLI.swift for the full set):
-#   --prompt "..."        prompt text                 --prompt-file <path>  read prompt from a file
-#   --size 1024           square resolution (÷16)     --steps 8             denoise iterations
-#   --seed 12345          fixed seed                  --random-seed         random seed (printed!)
-#   --out out.png         output filename             --negative "..."      negative prompt (Base)
-#   --base                Base tier (default Turbo)   --guidance 4.0        CFG scale (Base)
-#   --snapshot <dir>      explicit weights dir        --quant 8|4           quantize the DiT
+# Generation options (forwarded to zimage-cli): --prompt / --prompt-file, --size, --steps,
+# --seed / --random-seed, --out, --base, --guidance, --negative, --snapshot, --quant,
+# --img2img / --strength.  Full list:  ./zimage --build  then  .build/release/zimage-cli --help
+#
+# MLX note: swift build cannot compile mlx-swift's Metal kernels (mlx.metallib) — only
+# Xcode/xcodebuild can. Before running the binary this script colocates a prebuilt
+# mlx.metallib from a system MLX install (Homebrew or a Python venv) next to it, where MLX
+# looks for it first.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 BIN_DIR=".build/release"
+BIN="$BIN_DIR/zimage-cli"
 
-swift build -c release 1>&2
+usage() {
+    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+}
 
-# Ensure MLX's metallib is colocated with the binary.
-if [ ! -f "$BIN_DIR/mlx.metallib" ]; then
-    SRC=""
+# Ensure MLX's metallib is colocated with the binary (see note above).
+ensure_metallib() {
+    [ -f "$BIN_DIR/mlx.metallib" ] && return 0
+    local src=""
     for cand in \
         /opt/homebrew/lib/mlx.metallib \
         "$HOME"/work/.venv/lib/python*/site-packages/mlx/lib/mlx.metallib \
         /opt/homebrew/lib/python*/site-packages/mlx/lib/mlx.metallib
     do
-        if [ -f "$cand" ]; then SRC="$cand"; break; fi
+        if [ -f "$cand" ]; then src="$cand"; break; fi
     done
-    if [ -z "$SRC" ]; then
-        SRC=$(find /opt/homebrew "$HOME" -name mlx.metallib 2>/dev/null | head -1 || true)
-    fi
-    if [ -z "$SRC" ]; then
-        echo "zimage: error: no mlx.metallib found on the system." >&2
-        echo "        Install MLX (e.g. 'brew install mlx' or 'pip install mlx') so a" >&2
-        echo "        prebuilt Metal library exists, then re-run." >&2
+    [ -z "$src" ] && src=$(find /opt/homebrew "$HOME" -name mlx.metallib 2>/dev/null | head -1 || true)
+    if [ -z "$src" ]; then
+        echo "zimage: error: no mlx.metallib found. Install MLX (brew install mlx, or" >&2
+        echo "        pip install mlx) so a prebuilt Metal library exists, then re-run." >&2
         exit 1
     fi
-    cp "$SRC" "$BIN_DIR/mlx.metallib"
-    echo "zimage: colocated mlx.metallib from $SRC" >&2
+    cp "$src" "$BIN_DIR/mlx.metallib"
+    echo "zimage: colocated mlx.metallib from $src" >&2
+}
+
+# No args, or an explicit help request → print help and exit. Never builds.
+if [ "$#" -eq 0 ]; then usage; exit 0; fi
+for a in "$@"; do
+    case "$a" in --help|-h) usage; exit 0;; esac
+done
+
+# Split off our own --build flag; forward everything else to the binary.
+do_build=0
+newargs=()
+for a in "$@"; do
+    case "$a" in
+        --build) do_build=1 ;;
+        *) newargs+=("$a") ;;
+    esac
+done
+set -- "${newargs[@]+"${newargs[@]}"}"
+
+if [ "$do_build" -eq 1 ]; then
+    swift build -c release 1>&2
+    ensure_metallib
+    if [ "$#" -eq 0 ]; then
+        echo "zimage: build complete." >&2
+        exit 0
+    fi
 fi
 
-exec "$BIN_DIR/zimage-cli" "$@"
+if [ ! -x "$BIN" ]; then
+    echo "zimage: the CLI isn't built yet — run './zimage --build' first." >&2
+    exit 1
+fi
+
+ensure_metallib
+exec "$BIN" "$@"

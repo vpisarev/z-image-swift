@@ -33,6 +33,44 @@ struct ZImageCLI {
             return false
         }
 
+        // No arguments, or --help/-h: print usage and exit WITHOUT generating.
+        let wantHelp = flag("--help") || flag("-h")
+        if wantHelp || args.isEmpty {
+            print("""
+            zimage-cli — Z-Image text-to-image generator (MLX / Apple Silicon)
+
+            USAGE:
+              zimage-cli [options]                 (via the ./zimage launcher, or `swift run`)
+
+            Nothing is generated unless you pass at least one option; run with no
+            arguments (or --help) to see this help.
+
+            COMMON OPTIONS:
+              --prompt "TEXT"      prompt text
+              --prompt-file PATH   read the prompt from a file (for long prompts)
+              --size N             square resolution, must be ÷16   (default 1024)
+              --steps N            denoise iterations         (default: turbo 8 / base 28)
+              --seed N             fixed seed                 (default 42)
+              --random-seed        draw a random seed and PRINT it (reuse via --seed N)
+              --out PATH           output PNG    (default zimage_<tier>_<size>_s<seed>.png)
+              --negative "TEXT"    negative prompt (Base tier / CFG)
+              --base               Base tier (~28-step CFG) instead of Turbo
+              --guidance F         CFG scale   (default: turbo 0.0 / base 4.0)
+              --snapshot DIR       explicit weights dir (else auto-resolved / HF cache)
+              --quant 8|4          quantize the DiT to int8/int4 (lower memory)
+              --img2img IN.png     image-to-image from IN.png  (+ --strength 0..1, def 0.75)
+              --help, -h           show this help and exit
+
+            EXAMPLES:
+              zimage-cli --prompt "a lighthouse at dusk, photorealistic" --size 1024 --random-seed
+              zimage-cli --prompt-file scene.txt --seed 12345 --out scene.png
+              zimage-cli --base --prompt "..." --guidance 4.0 --negative "blurry, lowres"
+
+            To only build without generating, run:  swift build -c release
+            """)
+            return
+        }
+
         if flag("--probe-nax") {
             // NAX split-K bf16 GEMM probe (mlx-swift 0.31.3–0.31.6 corrupts bf16 GEMMs
             // at K≥10240, M·N≥2048² on M5-class GPUs). Shapes = the DiT FFN w2 at 1024².

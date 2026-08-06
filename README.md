@@ -69,13 +69,18 @@ let out = try await package.run(IEditRequest(
 
 ## Running the CLI locally
 
-A ready-made console generator lives in `Sources/ZImageCLI`. The `./zimage` launcher builds
-it and forwards your flags:
+A ready-made console generator lives in `Sources/ZImageCLI`. The `./zimage` launcher forwards
+your flags to it. Building is **opt-in** — only `--build` compiles; plain runs just execute the
+already-built binary, and no arguments prints help:
 
 ```shell
+./zimage --build                     # compile the CLI (once, or after code changes)
 ./zimage --prompt "a lighthouse on a stormy coast at dusk, photorealistic" \
          --size 1024 --steps 8 --random-seed --out lighthouse.png
+./zimage                             # print help (no build, no generation)
 ```
+
+`./zimage --build --prompt "..."` builds and then generates in one go.
 
 - `--prompt "..."` / `--prompt-file <path>` — prompt inline or read from a file (for long prompts)
 - `--size 1024` — square resolution (must be ÷16) · `--steps 8` — denoise iterations
