@@ -133,16 +133,92 @@ struct ZImageCLI {
         }
 
         let isBase = flag("--base")
-        let snapshot = opt("--snapshot") ?? (isBase
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+        func hasTransformer(_ dir: String) -> Bool {
+            fm.fileExists(atPath: URL(fileURLWithPath: dir)
+                .appendingPathComponent("transformer").path)
+        }
+        // Snapshot resolution. Explicit --snapshot wins unconditionally; otherwise pick the
+        // first candidate that actually holds a diffusers tree (transformer/ present):
+        //   ZIMAGE_SNAPSHOT env → ~/work/models/art/z-image[-turbo] → repo-relative weights/ →
+        //   first HF-cache snapshot for the tier's bf16 repo.
+        let repoRel = isBase
             ? defaultSnapshot.replacingOccurrences(of: "Z-Image-Turbo", with: "Z-Image")
-            : defaultSnapshot)
+            : defaultSnapshot
+        func hfCacheSnapshot() -> String? {
+            let repoDir = isBase ? "models--mlx-community--Z-Image-bf16"
+                                 : "models--mlx-community--Z-Image-Turbo-bf16"
+            let snaps = home.appendingPathComponent(".cache/huggingface/hub")
+                .appendingPathComponent(repoDir).appendingPathComponent("snapshots")
+            guard let entries = try? fm.contentsOfDirectory(
+                at: snaps, includingPropertiesForKeys: nil) else { return nil }
+            return entries.map(\.path).first(where: hasTransformer)
+        }
+        let snapshot: String
+        if let explicit = opt("--snapshot") {
+            snapshot = explicit
+        } else {
+            let candidates: [String?] = [
+                ProcessInfo.processInfo.environment["ZIMAGE_SNAPSHOT"],
+                home.appendingPathComponent(
+                    isBase ? "work/models/art/z-image" : "work/models/art/z-image-turbo").path,
+                repoRel,
+                hfCacheSnapshot(),
+            ]
+            guard let found = candidates.compactMap({ $0 }).first(where: hasTransformer) else {
+                let msg = """
+                [cli] error: no Z-Image \(isBase ? "base" : "turbo") snapshot found.
+                      Pass --snapshot <dir> (a diffusers tree: transformer/ text_encoder/ vae/ \
+                tokenizer/ scheduler/), set ZIMAGE_SNAPSHOT, or place weights at \
+                ~/work/models/art/z-image\(isBase ? "" : "-turbo").
+
+                """
+                FileHandle.standardError.write(Data(msg.utf8))
+                exit(1)
+            }
+            snapshot = found
+        }
         let size = Int(opt("--size") ?? "1024")!
         let steps = Int(opt("--steps") ?? (isBase ? "28" : "8"))!
         let guidance = Float(opt("--guidance") ?? (isBase ? "4.0" : "0.0"))!
-        let seed = UInt64(opt("--seed") ?? "42")!
-        let prompt = opt("--prompt")
-            ?? "A lighthouse on a stormy coast at dusk, dramatic clouds, crashing waves, "
-            + "warm lamp glow, photorealistic"
+
+        // Seed: explicit --seed wins; else --random-seed draws a fresh one; else the fixed 42.
+        // A random seed is printed prominently so a good one can be jotted down and reused.
+        let seed: UInt64
+        let seedIsRandom: Bool
+        if let explicitSeed = opt("--seed") {
+            guard let s = UInt64(explicitSeed) else {
+                FileHandle.standardError.write(Data(
+                    "[cli] error: --seed must be a non-negative integer, got '\(explicitSeed)'\n".utf8))
+                exit(1)
+            }
+            seed = s
+            seedIsRandom = false
+        } else if flag("--random-seed") {
+            seed = UInt64.random(in: 0 ... UInt64.max)
+            seedIsRandom = true
+        } else {
+            seed = 42
+            seedIsRandom = false
+        }
+
+        // Prompt: --prompt-file (read from disk) > --prompt > built-in default.
+        let prompt: String
+        if let promptFile = opt("--prompt-file") {
+            do {
+                prompt = try String(contentsOf: URL(fileURLWithPath: promptFile), encoding: .utf8)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            } catch {
+                FileHandle.standardError.write(Data(
+                    "[cli] error: cannot read --prompt-file '\(promptFile)': \(error.localizedDescription)\n".utf8))
+                exit(1)
+            }
+        } else {
+            prompt = opt("--prompt")
+                ?? "A lighthouse on a stormy coast at dusk, dramatic clouds, crashing waves, "
+                + "warm lamp glow, photorealistic"
+        }
         let negativePrompt = opt("--negative")
         let outPath = opt("--out") ?? "zimage_\(isBase ? "base" : "turbo")_\(size)_s\(seed).png"
         let ditDtype: DType = flag("--fp32-dit") ? .float32 : .bfloat16
@@ -151,6 +227,9 @@ struct ZImageCLI {
 
         print("[cli] snapshot=\(snapshot)")
         print("[cli] \(size)x\(size) steps=\(steps) guidance=\(guidance) dit=\(ditDtype) seed=\(seed)")
+        if seedIsRandom {
+            print("[cli] SEED = \(seed)  (random — reuse with:  --seed \(seed))")
+        }
 
         func timed<T>(_ label: String, _ body: () throws -> T) rethrows -> T {
             let t0 = Date()
@@ -267,5 +346,6 @@ struct ZImageCLI {
         CGImageDestinationAddImage(dest, cgImage, nil)
         CGImageDestinationFinalize(dest)
         print("[cli] wrote \(outPath)")
+        print("[cli] >>> SEED = \(seed) <<<")
     }
 }
