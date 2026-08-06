@@ -67,6 +67,33 @@ let out = try await package.run(IEditRequest(
     as! IEditResponse
 ```
 
+## Running the CLI locally
+
+A ready-made console generator lives in `Sources/ZImageCLI`. The `./zimage` launcher builds
+it and forwards your flags:
+
+```shell
+./zimage --prompt "a lighthouse on a stormy coast at dusk, photorealistic" \
+         --size 1024 --steps 8 --random-seed --out lighthouse.png
+```
+
+- `--prompt "..."` / `--prompt-file <path>` — prompt inline or read from a file (for long prompts)
+- `--size 1024` — square resolution (must be ÷16) · `--steps 8` — denoise iterations
+- `--seed 12345` — fixed seed · `--random-seed` — draw a random one (**printed**, so a good one
+  can be reused with `--seed <value>`) · default seed is `42`
+- `--out out.png` — output file (defaults to `zimage_<tier>_<size>_s<seed>.png`)
+- `--base` — Base tier (~28-step CFG) instead of Turbo; pair with `--guidance 4.0` and `--negative`
+- `--snapshot <dir>` — explicit weights dir; otherwise resolved from `ZIMAGE_SNAPSHOT`,
+  `~/work/models/art/z-image[-turbo]`, or the Hugging Face cache
+- `--quant 8|4` — quantize the DiT (lower peak memory)
+
+> **Metal library note:** `swift build` cannot compile mlx-swift's Metal kernels
+> (`mlx.metallib`) — only Xcode/`xcodebuild` can. The `./zimage` launcher works around this by
+> colocating a prebuilt `mlx.metallib` from a system MLX install (`brew install mlx`, or a Python
+> `pip install mlx`) next to the binary, where MLX finds it. Install MLX once and the launcher
+> handles the rest. Running `swift run zimage-cli …` directly needs that file colocated manually
+> (the launcher does it for you).
+
 ## Weights
 
 Published bf16 snapshots on Hugging Face (Apache-2.0), materialized automatically by the engine
